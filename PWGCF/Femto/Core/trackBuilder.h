@@ -1106,9 +1106,15 @@ class TrackBuilderDerivedToDerived
     if constexpr (utils::HasMass<T1>) {
       trackProducts.producedTrackMass(track.mass());
     }
+    // each purity table is gated on its own, so an input that carries only a subset of them
+    // (e.g. no FItsPurity) copies through exactly the tables it has
     if constexpr (requires(T1 t) { t.itsPackedNSigma(); }) {
       trackProducts.producedItsPurity(track.itsPackedNSigma());
+    }
+    if constexpr (requires(T1 t) { t.tpcPackedNSigma(); }) {
       trackProducts.producedTpcPurity(track.tpcPackedNSigma());
+    }
+    if constexpr (requires(T1 t) { t.tofPackedNSigma(); }) {
       trackProducts.producedTofPurity(track.tofPackedNSigma(), track.purityHasTof());
     }
     if constexpr (requires(T1 t) { t.dcaXY(); }) {

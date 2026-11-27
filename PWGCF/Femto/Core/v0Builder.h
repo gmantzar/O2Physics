@@ -798,6 +798,10 @@ struct V0BuilderDerivedToDerivedProducts : o2::framework::ProducesGroup {
   o2::framework::Produces<o2::aod::StoredFLambdaMasks> producedLambdaMasks;
   o2::framework::Produces<o2::aod::StoredFK0shorts> producedK0shorts;
   o2::framework::Produces<o2::aod::StoredFK0shortMasks> producedK0shortMasks;
+  // fraction tables (cpa), copied through if the input v0 type has them joined
+  // (compile-time-detected, opt-in-by-type, same pattern as the track purity/dca tables)
+  o2::framework::Produces<o2::aod::StoredFLambdaFrac> producedLambdaFrac;
+  o2::framework::Produces<o2::aod::StoredFK0shortFrac> producedK0shortFrac;
 };
 
 class V0BuilderDerivedToDerived
@@ -861,6 +865,9 @@ class V0BuilderDerivedToDerived
                                      posDaughterIndex,
                                      negDaughterIndex);
       newLambdaTable.producedLambdaMasks(lambda.mask());
+      if constexpr (requires { lambda.cosPa(); }) {
+        newLambdaTable.producedLambdaFrac(lambda.cosPa());
+      }
     }
   }
 
@@ -888,6 +895,9 @@ class V0BuilderDerivedToDerived
                                        posDaughterIndex,
                                        negDaughterIndex);
       newK0shortTable.producedK0shortMasks(k0short.mask());
+      if constexpr (requires { k0short.cosPa(); }) {
+        newK0shortTable.producedK0shortFrac(k0short.cosPa());
+      }
     }
   }
 

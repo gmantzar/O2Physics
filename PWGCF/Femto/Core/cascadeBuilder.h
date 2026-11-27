@@ -785,6 +785,10 @@ struct CascadeBuilderDerivedToDerivedProducts : o2::framework::ProducesGroup {
   o2::framework::Produces<o2::aod::StoredFXiMasks> producedXiMasks;
   o2::framework::Produces<o2::aod::StoredFOmegas> producedOmegas;
   o2::framework::Produces<o2::aod::StoredFOmegaMasks> producedOmegaMasks;
+  // fraction tables (cascade cpa), copied through if the input cascade type has them joined
+  // (compile-time-detected, opt-in-by-type, same pattern as the track purity/dca tables)
+  o2::framework::Produces<o2::aod::StoredFXiFrac> producedXiFrac;
+  o2::framework::Produces<o2::aod::StoredFOmegaFrac> producedOmegaFrac;
 };
 
 class CascadeBuilderDerivedToDerived
@@ -851,6 +855,9 @@ class CascadeBuilderDerivedToDerived
                              posDaughterIndex,
                              negDaughterIndex);
       newXiTable.producedXiMasks(xi.mask());
+      if constexpr (requires { xi.cascadeCosPa(); }) {
+        newXiTable.producedXiFrac(xi.cascadeCosPa());
+      }
     }
   }
 
@@ -881,6 +888,9 @@ class CascadeBuilderDerivedToDerived
                                    posDaughterIndex,
                                    negDaughterIndex);
       newOmegaTable.producedOmegaMasks(omega.mask());
+      if constexpr (requires { omega.cascadeCosPa(); }) {
+        newOmegaTable.producedOmegaFrac(omega.cascadeCosPa());
+      }
     }
   }
 
