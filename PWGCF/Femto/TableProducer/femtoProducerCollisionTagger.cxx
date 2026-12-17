@@ -90,6 +90,12 @@ struct FemtoProducerCollisionTagger {
   std::vector<collisiontagger::V0V0Variant> mK0shortK0shortVariants;
   std::vector<collisiontagger::V0V0Variant> mLambdaK0shortVariants;
 
+  // v0-cascade: reuses V0V0Variant, since cascade selections have the same V0SelectionValues shape
+  std::vector<collisiontagger::V0V0Variant> mLambdaXiVariants;
+  std::vector<collisiontagger::V0V0Variant> mLambdaOmegaVariants;
+  std::vector<collisiontagger::V0V0Variant> mK0shortXiVariants;
+  std::vector<collisiontagger::V0V0Variant> mK0shortOmegaVariants;
+
   // --- femto-pair-d0-d0: one bit per instance ---
   std::vector<collisiontagger::V0V0Variant> mD0D0Variants;
 
@@ -126,7 +132,7 @@ struct FemtoProducerCollisionTagger {
     // enabled, each would try to write its own row for the same collision. Until FColTags is
     // extended to carry one column per wagon type, only one process function may run at a time --
     // run separate tagger instances (with separate output files/merges) for separate wagon types.
-    int activeProcesses = static_cast<int>(doprocessTrackTrack) + static_cast<int>(doprocessTrackLambda) + static_cast<int>(doprocessTrackK0short) + static_cast<int>(doprocessTrackXi) + static_cast<int>(doprocessTrackOmega) + static_cast<int>(doprocessTrackSigma) + static_cast<int>(doprocessTrackSigmaPlus) + static_cast<int>(doprocessTrackSigmaPlusPcm) + static_cast<int>(doprocessTrackD0) + static_cast<int>(doprocessTrackLc) + static_cast<int>(doprocessLambdaLambda) + static_cast<int>(doprocessK0shortK0short) + static_cast<int>(doprocessLambdaK0short) + static_cast<int>(doprocessD0D0) + static_cast<int>(doprocessTrackTwoTrackResonance) + static_cast<int>(doprocessTrackTwoPhotonResonance) + static_cast<int>(doprocessLambdaTwoTrackResonance) + static_cast<int>(doprocessK0shortTwoTrackResonance) + static_cast<int>(doprocessTripletTrackTrackTrack) + static_cast<int>(doprocessTripletTrackTrackV0) + static_cast<int>(doprocessTripletTrackTrackXi) + static_cast<int>(doprocessTripletTrackTrackOmega);
+    int activeProcesses = static_cast<int>(doprocessTrackTrack) + static_cast<int>(doprocessTrackLambda) + static_cast<int>(doprocessTrackK0short) + static_cast<int>(doprocessTrackXi) + static_cast<int>(doprocessTrackOmega) + static_cast<int>(doprocessTrackSigma) + static_cast<int>(doprocessTrackSigmaPlus) + static_cast<int>(doprocessTrackSigmaPlusPcm) + static_cast<int>(doprocessTrackD0) + static_cast<int>(doprocessTrackLc) + static_cast<int>(doprocessLambdaLambda) + static_cast<int>(doprocessK0shortK0short) + static_cast<int>(doprocessLambdaK0short) + static_cast<int>(doprocessLambdaXi) + static_cast<int>(doprocessLambdaOmega) + static_cast<int>(doprocessK0shortXi) + static_cast<int>(doprocessK0shortOmega) + static_cast<int>(doprocessD0D0) + static_cast<int>(doprocessTrackTwoTrackResonance) + static_cast<int>(doprocessTrackTwoPhotonResonance) + static_cast<int>(doprocessLambdaTwoTrackResonance) + static_cast<int>(doprocessK0shortTwoTrackResonance) + static_cast<int>(doprocessTripletTrackTrackTrack) + static_cast<int>(doprocessTripletTrackTrackV0) + static_cast<int>(doprocessTripletTrackTrackXi) + static_cast<int>(doprocessTripletTrackTrackOmega);
     if (activeProcesses != 1) {
       LOG(fatal) << "Exactly one process function must be enabled on the collision tagger, found " << activeProcesses << ". Breaking...";
     }
@@ -260,6 +266,34 @@ struct FemtoProducerCollisionTagger {
         v.sel2 = collisiontagger::readV0Selection(device, "K0shortSelection2");
         v.bit = r.bit;
         mLambdaK0shortVariants.push_back(v);
+      } else if (doprocessLambdaXi && r.deviceName.find(collisiontagger::devicename::FemtoPairV0Cascade) != std::string::npos && r.role == static_cast<char const*>(collisiontagger::role::LambdaXiPair)) {
+        o2::framework::DeviceSpec const& device = findDevice(r.deviceName);
+        collisiontagger::V0V0Variant v;
+        v.sel1 = collisiontagger::readV0Selection(device, "LambdaSelection1");
+        v.sel2 = collisiontagger::readV0Selection(device, "XiSelection");
+        v.bit = r.bit;
+        mLambdaXiVariants.push_back(v);
+      } else if (doprocessLambdaOmega && r.deviceName.find(collisiontagger::devicename::FemtoPairV0Cascade) != std::string::npos && r.role == static_cast<char const*>(collisiontagger::role::LambdaOmegaPair)) {
+        o2::framework::DeviceSpec const& device = findDevice(r.deviceName);
+        collisiontagger::V0V0Variant v;
+        v.sel1 = collisiontagger::readV0Selection(device, "LambdaSelection1");
+        v.sel2 = collisiontagger::readV0Selection(device, "OmegaSelection");
+        v.bit = r.bit;
+        mLambdaOmegaVariants.push_back(v);
+      } else if (doprocessK0shortXi && r.deviceName.find(collisiontagger::devicename::FemtoPairV0Cascade) != std::string::npos && r.role == static_cast<char const*>(collisiontagger::role::K0shortXiPair)) {
+        o2::framework::DeviceSpec const& device = findDevice(r.deviceName);
+        collisiontagger::V0V0Variant v;
+        v.sel1 = collisiontagger::readV0Selection(device, "K0shortSelection1");
+        v.sel2 = collisiontagger::readV0Selection(device, "XiSelection");
+        v.bit = r.bit;
+        mK0shortXiVariants.push_back(v);
+      } else if (doprocessK0shortOmega && r.deviceName.find(collisiontagger::devicename::FemtoPairV0Cascade) != std::string::npos && r.role == static_cast<char const*>(collisiontagger::role::K0shortOmegaPair)) {
+        o2::framework::DeviceSpec const& device = findDevice(r.deviceName);
+        collisiontagger::V0V0Variant v;
+        v.sel1 = collisiontagger::readV0Selection(device, "K0shortSelection1");
+        v.sel2 = collisiontagger::readV0Selection(device, "OmegaSelection");
+        v.bit = r.bit;
+        mK0shortOmegaVariants.push_back(v);
       } else if (doprocessD0D0 && r.deviceName.find(collisiontagger::devicename::FemtoPairD0D0) != std::string::npos) {
         o2::framework::DeviceSpec const& device = findDevice(r.deviceName);
         collisiontagger::V0V0Variant v;
@@ -457,6 +491,22 @@ struct FemtoProducerCollisionTagger {
       LOG(fatal) << "processLambdaK0short is enabled, but no femto-pair-v0-v0 device (with processLambdaK0shortMixedEventWithTagging "
                  << "enabled) was found in this workflow.";
     }
+    if (doprocessLambdaXi && mLambdaXiVariants.empty()) {
+      LOG(fatal) << "processLambdaXi is enabled, but no femto-pair-v0-cascade device (with processLambdaXiMixedEventWithTagging "
+                 << "enabled) was found in this workflow.";
+    }
+    if (doprocessLambdaOmega && mLambdaOmegaVariants.empty()) {
+      LOG(fatal) << "processLambdaOmega is enabled, but no femto-pair-v0-cascade device (with processLambdaOmegaMixedEventWithTagging "
+                 << "enabled) was found in this workflow.";
+    }
+    if (doprocessK0shortXi && mK0shortXiVariants.empty()) {
+      LOG(fatal) << "processK0shortXi is enabled, but no femto-pair-v0-cascade device (with processK0shortXiMixedEventWithTagging "
+                 << "enabled) was found in this workflow.";
+    }
+    if (doprocessK0shortOmega && mK0shortOmegaVariants.empty()) {
+      LOG(fatal) << "processK0shortOmega is enabled, but no femto-pair-v0-cascade device (with processK0shortOmegaMixedEventWithTagging "
+                 << "enabled) was found in this workflow.";
+    }
     if (doprocessD0D0 && mD0D0Variants.empty()) {
       LOG(fatal) << "processD0D0 is enabled, but no femto-pair-d0-d0 device (with processMixedEventWithTagging enabled) was found in this workflow.";
     }
@@ -644,6 +694,41 @@ struct FemtoProducerCollisionTagger {
     producedTags(static_cast<datatypes::CollisionTagType>(tag.to_ullong()));
   }
   PROCESS_SWITCH(FemtoProducerCollisionTagger, processLambdaK0short, "Tag collisions for femto-pair-v0-v0 wagon(s) (Lambda-K0short)", false);
+
+  // v0-cascade: no track table involved, checked purely between the v0 and the cascade table. Split
+  // per combination so that each process function only subscribes to the two tables it actually
+  // needs -- same reasoning as the other splits above.
+  void processLambdaXi(FemtoCollision const& /*col*/, FemtoLambdas const& lambdasThisCol, FemtoXis const& xisThisCol)
+  {
+    collisiontagger::CollisionTagBitset tag;
+    collisiontagger::tagCrossVariants(tag, mLambdaXiVariants, lambdasThisCol, [](auto const& v0, auto const& sel) { return collisiontagger::signedV0Passes(v0, sel); }, xisThisCol, [](auto const& cascade, auto const& sel) { return collisiontagger::signedV0Passes(cascade, sel); });
+    producedTags(static_cast<datatypes::CollisionTagType>(tag.to_ullong()));
+  }
+  PROCESS_SWITCH(FemtoProducerCollisionTagger, processLambdaXi, "Tag collisions for femto-pair-v0-cascade wagon(s) (Lambda-Xi)", false);
+
+  void processLambdaOmega(FemtoCollision const& /*col*/, FemtoLambdas const& lambdasThisCol, FemtoOmegas const& omegasThisCol)
+  {
+    collisiontagger::CollisionTagBitset tag;
+    collisiontagger::tagCrossVariants(tag, mLambdaOmegaVariants, lambdasThisCol, [](auto const& v0, auto const& sel) { return collisiontagger::signedV0Passes(v0, sel); }, omegasThisCol, [](auto const& cascade, auto const& sel) { return collisiontagger::signedV0Passes(cascade, sel); });
+    producedTags(static_cast<datatypes::CollisionTagType>(tag.to_ullong()));
+  }
+  PROCESS_SWITCH(FemtoProducerCollisionTagger, processLambdaOmega, "Tag collisions for femto-pair-v0-cascade wagon(s) (Lambda-Omega)", false);
+
+  void processK0shortXi(FemtoCollision const& /*col*/, FemtoK0shorts const& k0shortsThisCol, FemtoXis const& xisThisCol)
+  {
+    collisiontagger::CollisionTagBitset tag;
+    collisiontagger::tagCrossVariants(tag, mK0shortXiVariants, k0shortsThisCol, [](auto const& v0, auto const& sel) { return collisiontagger::k0shortPasses(v0, sel); }, xisThisCol, [](auto const& cascade, auto const& sel) { return collisiontagger::signedV0Passes(cascade, sel); });
+    producedTags(static_cast<datatypes::CollisionTagType>(tag.to_ullong()));
+  }
+  PROCESS_SWITCH(FemtoProducerCollisionTagger, processK0shortXi, "Tag collisions for femto-pair-v0-cascade wagon(s) (K0short-Xi)", false);
+
+  void processK0shortOmega(FemtoCollision const& /*col*/, FemtoK0shorts const& k0shortsThisCol, FemtoOmegas const& omegasThisCol)
+  {
+    collisiontagger::CollisionTagBitset tag;
+    collisiontagger::tagCrossVariants(tag, mK0shortOmegaVariants, k0shortsThisCol, [](auto const& v0, auto const& sel) { return collisiontagger::k0shortPasses(v0, sel); }, omegasThisCol, [](auto const& cascade, auto const& sel) { return collisiontagger::signedV0Passes(cascade, sel); });
+    producedTags(static_cast<datatypes::CollisionTagType>(tag.to_ullong()));
+  }
+  PROCESS_SWITCH(FemtoProducerCollisionTagger, processK0shortOmega, "Tag collisions for femto-pair-v0-cascade wagon(s) (K0short-Omega)", false);
 
   void processD0D0(FemtoCollision const& /*col*/, FemtoD0s const& d0sThisCol)
   {

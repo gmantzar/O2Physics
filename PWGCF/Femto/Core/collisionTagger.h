@@ -135,8 +135,8 @@ struct TrackKinkPcmVariant {
 };
 
 // Same-type pair where BOTH legs use the V0SelectionValues shape: covers v0-v0 (lambda-lambda,
-// k0short-k0short, lambda-k0short) and d0-d0 (same shape, see V0SelectionValues above), checked
-// with tagPairVariants() when sel1/sel2 are the same species (sameSpecies-aware) or tagCrossVariants()
+// k0short-k0short, lambda-k0short), v0-cascade and d0-d0 (same shape, see V0SelectionValues
+// above), checked with tagPairVariants() when sel1/sel2 are the same species (sameSpecies-aware) or tagCrossVariants()
 // when they are not (e.g. lambda-k0short: sameSpecies is meaningless there and left false/unused).
 struct V0V0Variant {
   V0SelectionValues sel1;
@@ -780,6 +780,10 @@ inline constexpr char TrackLcPair[] = "TrackLcPair";
 inline constexpr char LambdaLambdaPair[] = "LambdaLambdaPair";
 inline constexpr char K0shortK0shortPair[] = "K0shortK0shortPair";
 inline constexpr char LambdaK0shortPair[] = "LambdaK0shortPair";
+inline constexpr char LambdaXiPair[] = "LambdaXiPair";
+inline constexpr char LambdaOmegaPair[] = "LambdaOmegaPair";
+inline constexpr char K0shortXiPair[] = "K0shortXiPair";
+inline constexpr char K0shortOmegaPair[] = "K0shortOmegaPair";
 inline constexpr char D0D0Pair[] = "D0D0Pair";
 inline constexpr char TrackPhiPair[] = "TrackPhiPair";
 inline constexpr char TrackKstar0Pair[] = "TrackKstar0Pair";
@@ -806,6 +810,7 @@ constexpr const char* FemtoPairTrackCascade = "femto-pair-track-cascade";
 constexpr const char* FemtoPairTrackKink = "femto-pair-track-kink";
 constexpr const char* FemtoPairTrackCharmHadron = "femto-pair-track-charm-hadron";
 constexpr const char* FemtoPairV0V0 = "femto-pair-v0-v0";
+constexpr const char* FemtoPairV0Cascade = "femto-pair-v0-cascade";
 constexpr const char* FemtoPairD0D0 = "femto-pair-d0-d0";
 constexpr const char* FemtoPairTrackTwoTrackResonance = "femto-pair-track-two-track-resonance";
 constexpr const char* FemtoPairTrackTwoPhotonResonance = "femto-pair-track-two-photon-resonance";
@@ -904,6 +909,23 @@ inline std::vector<TaggedRole> discoverTaggedRoles(o2::framework::RunningWorkflo
       }
       if (hasAnyEnabledOptionStartingWith(device, "processLambdaK0shortMixedEventWithTagging")) {
         roles.push_back({device.name, static_cast<char const*>(role::LambdaK0shortPair), counter++});
+      }
+    } else if (device.name.find(devicename::FemtoPairV0Cascade) != std::string::npos) {
+      // All four v0 x cascade combinations are mutually exclusive on a single instance (the task
+      // itself fatals if more than one is enabled), same as above. The mc variant
+      // (process<Combo>MixedEventMcWithTagging) does not share the data prefix, so it is checked
+      // explicitly -- otherwise mc-only tagged mixing would never be assigned a bit.
+      if (hasAnyEnabledOptionStartingWith(device, "processLambdaXiMixedEventWithTagging") || hasAnyEnabledOptionStartingWith(device, "processLambdaXiMixedEventMcWithTagging")) {
+        roles.push_back({device.name, static_cast<char const*>(role::LambdaXiPair), counter++});
+      }
+      if (hasAnyEnabledOptionStartingWith(device, "processLambdaOmegaMixedEventWithTagging") || hasAnyEnabledOptionStartingWith(device, "processLambdaOmegaMixedEventMcWithTagging")) {
+        roles.push_back({device.name, static_cast<char const*>(role::LambdaOmegaPair), counter++});
+      }
+      if (hasAnyEnabledOptionStartingWith(device, "processK0shortXiMixedEventWithTagging") || hasAnyEnabledOptionStartingWith(device, "processK0shortXiMixedEventMcWithTagging")) {
+        roles.push_back({device.name, static_cast<char const*>(role::K0shortXiPair), counter++});
+      }
+      if (hasAnyEnabledOptionStartingWith(device, "processK0shortOmegaMixedEventWithTagging") || hasAnyEnabledOptionStartingWith(device, "processK0shortOmegaMixedEventMcWithTagging")) {
+        roles.push_back({device.name, static_cast<char const*>(role::K0shortOmegaPair), counter++});
       }
     } else if (device.name.find(devicename::FemtoPairD0D0) != std::string::npos) {
       // Only one pair type possible per instance (sign on D0Selection1/2 picks the hypothesis), so

@@ -29,6 +29,17 @@ o2physics_add_dpl_workflow(femtodream-pair-track-v0
           PUBLIC_LINK_LIBRARIES O2::Framework O2Physics::AnalysisCore
           COMPONENT_NAME Analysis)
 
+##o2physics_add_dpl_workflow(femtodream-pair-v0-cascade
+##          SOURCES femtoDreamPairTaskV0Cascade.cxx
+##          PUBLIC_LINK_LIBRARIES O2::Framework O2Physics::AnalysisCore
+##          COMPONENT_NAME Analysis)
+##
+##o2physics_add_dpl_workflow(femtodream-triplet-track-track-cascade
+##          SOURCES femtoDreamTripletTaskTrackTrackCascade.cxx
+##          PUBLIC_LINK_LIBRARIES O2::Framework O2Physics::AnalysisCore
+##          COMPONENT_NAME Analysis)
+##
+
 o2physics_add_dpl_workflow(femto-dream-pair-task-v0-reso
           SOURCES femtoDreamPairTaskV0Reso.cxx
           PUBLIC_LINK_LIBRARIES O2::Framework O2Physics::AnalysisCore

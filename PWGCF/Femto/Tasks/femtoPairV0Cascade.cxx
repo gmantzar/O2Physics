@@ -18,6 +18,8 @@
 #include "PWGCF/Femto/Core/closePairRejection.h"
 #include "PWGCF/Femto/Core/collisionBuilder.h"
 #include "PWGCF/Femto/Core/collisionHistManager.h"
+#include "PWGCF/Femto/Core/collisionTagger.h"
+#include "PWGCF/Femto/Core/dataTypes.h"
 #include "PWGCF/Femto/Core/modes.h"
 #include "PWGCF/Femto/Core/pairBuilder.h"
 #include "PWGCF/Femto/Core/pairCleaner.h"
@@ -35,12 +37,14 @@
 #include <Framework/AnalysisTask.h>
 #include <Framework/BinningPolicy.h>
 #include <Framework/Configurable.h>
+#include <Framework/DeviceSpec.h>
 #include <Framework/Expressions.h>
 #include <Framework/HistogramRegistry.h>
 #include <Framework/HistogramSpec.h>
 #include <Framework/InitContext.h>
 #include <Framework/Logger.h>
 #include <Framework/OutputObjHeader.h>
+#include <Framework/RunningWorkflowInfo.h>
 #include <Framework/runDataProcessing.h>
 
 #include <map>
@@ -143,10 +147,16 @@ class V0CascadePairCleaner : public paircleaner::BasePairCleaner<prefix>
  public:
   V0CascadePairCleaner() = default;
 
+  // false: every pair counts as clean (pairs sharing daughter tracks are kept; for tests only)
+  void setActivate(bool activate) { mActivate = activate; }
+
   template <typename T1, typename T2, typename T3, typename T4>
   bool isCleanPair(T1 const& v0, T2 const& cascade, T3 const& trackTable, T4 const& pairHistManager) const
   {
     this->fillAll();
+    if (!mActivate) {
+      return true;
+    }
     auto v0PosDaughter = trackTable.rawIteratorAt(v0.posDauId() - trackTable.offset());
     auto v0NegDaughter = trackTable.rawIteratorAt(v0.negDauId() - trackTable.offset());
     auto bachelor = trackTable.rawIteratorAt(cascade.bachelorId() - trackTable.offset());
@@ -177,6 +187,17 @@ class V0CascadePairCleaner : public paircleaner::BasePairCleaner<prefix>
     }
     return true;
   }
+
+ private:
+  bool mActivate = true;
+};
+
+// same prefix and axis as paircleaner::ConfPairCleanerBinning (existing configs stay valid), plus the on/off switch.
+// The switch lives in this group because the task struct is at the DPL limit of 99 members.
+struct ConfV0CascadePairCleaner : o2::framework::ConfigurableGroup {
+  std::string prefix = std::string("PairCleanerBinning");
+  o2::framework::ConfigurableAxis kinematic{"kinematic", {{100, 0.f, 1.f}}, "kinematic"};
+  o2::framework::Configurable<bool> activate{"activate", true, "Reject v0-cascade pairs that share a daughter track (false: keep them, for tests only)"};
 };
 
 template <auto& prefixV0,
@@ -359,6 +380,12 @@ class PairV0CascadeBuilder
     }
   }
 
+  void setPairCleanerActivate(bool activate)
+  {
+    mPcSe.setActivate(activate);
+    mPcMe.setActivate(activate);
+  }
+
  private:
   colhistmanager::CollisionHistManager<colhistmanager::PrefixSe> mColHistManagerSe;
   colhistmanager::CollisionHistManager<colhistmanager::PrefixMe> mColHistManagerMe;
@@ -417,12 +444,29 @@ struct FemtoPairV0Cascade {
   using FemtoXisWithFitVars = o2::soa::Join<FemtoXis, o2::aod::FXiFrac>;
   using FemtoOmegasWithFitVars = o2::soa::Join<FemtoOmegas, o2::aod::FOmegaFrac>;
 
+  // opt-in: carries FColTags, only needed by the processXxxMixedEventWithTagging functions below.
+  using FemtoCollisionsWithTags = o2::soa::Join<FemtoCollisions, o2::aod::FColTags>;
+  using FilteredFemtoCollisionsWithTags = o2::soa::Filtered<FemtoCollisionsWithTags>;
+
+  // opt-in: carries both FColLabels and FColTags, for the processXxxMixedEventMcWithTagging
+  // functions below -- same collisionFilter auto-apply reasoning as FemtoCollisionsWithTags above.
+  using FemtoCollisionsWithLabelAndTags = o2::soa::Join<FemtoCollisionsWithLabel, o2::aod::FColTags>;
+  using FilteredFemtoCollisionsWithLabelAndTags = o2::soa::Filtered<FemtoCollisionsWithLabelAndTags>;
+
   o2::framework::SliceCache cache;
 
   // setup collisions
   collisionbuilder::ConfCollisionSelection collisionSelection;
   o2::framework::expressions::Filter collisionFilter = MAKE_COLLISION_FILTER(collisionSelection);
   colhistmanager::ConfCollisionBinning confCollisionBinning;
+
+  // opt-in, only needed by the processXxxMixedEventWithTagging functions below -- one instance per
+  // combination, since the combinations are mutually exclusive on one instance but tagged
+  // independently (see init()).
+  collisiontagger::ConfTagging<collisiontagger::role::LambdaXiPair> confTaggingLambdaXi;
+  collisiontagger::ConfTagging<collisiontagger::role::LambdaOmegaPair> confTaggingLambdaOmega;
+  collisiontagger::ConfTagging<collisiontagger::role::K0shortXiPair> confTaggingK0shortXi;
+  collisiontagger::ConfTagging<collisiontagger::role::K0shortOmegaPair> confTaggingK0shortOmega;
 
   // setup for v0 daughters
   trackhistmanager::ConfV01PosDauBinning confV0PosDauBinning;
@@ -492,7 +536,7 @@ struct FemtoPairV0Cascade {
   // setup pairs
   pairhistmanager::ConfPairBinning confPairBinning;
   pairhistmanager::ConfPairCuts confPairCuts;
-  paircleaner::ConfPairCleanerBinning confPairCleaner;
+  v0cascade::ConfV0CascadePairCleaner confPairCleaner;
 
   v0cascade::PairV0CascadeBuilder<
     v0histmanager::PrefixLambda1Se,
@@ -618,16 +662,27 @@ struct FemtoPairV0Cascade {
   v0cascade::ConfCprV0DaughterCascadeNegDau confCprNeg;
   v0cascade::ConfCprV0DaughterCascadeBachelor confCprBachelor;
 
-  void init(o2::framework::InitContext&)
+  void init(o2::framework::InitContext& context)
   {
+    pairLambdaXiBuilder.setPairCleanerActivate(confPairCleaner.activate.value);
+    pairLambdaOmegaBuilder.setPairCleanerActivate(confPairCleaner.activate.value);
+    pairK0shortXiBuilder.setPairCleanerActivate(confPairCleaner.activate.value);
+    pairK0shortOmegaBuilder.setPairCleanerActivate(confPairCleaner.activate.value);
+    if (!confPairCleaner.activate.value) {
+      LOG(warn) << "Pair cleaner deactivated: v0-cascade pairs sharing daughter tracks are kept";
+    }
     bool processData = doprocessLambdaXiSameEvent || doprocessLambdaXiMixedEvent ||
                        doprocessLambdaOmegaSameEvent || doprocessLambdaOmegaMixedEvent ||
                        doprocessK0shortXiSameEvent || doprocessK0shortXiMixedEvent ||
-                       doprocessK0shortOmegaSameEvent || doprocessK0shortOmegaMixedEvent;
+                       doprocessK0shortOmegaSameEvent || doprocessK0shortOmegaMixedEvent ||
+                       doprocessLambdaXiMixedEventWithTagging || doprocessLambdaOmegaMixedEventWithTagging ||
+                       doprocessK0shortXiMixedEventWithTagging || doprocessK0shortOmegaMixedEventWithTagging;
     bool processMc = doprocessLambdaXiSameEventMc || doprocessLambdaXiMixedEventMc ||
                      doprocessLambdaOmegaSameEventMc || doprocessLambdaOmegaMixedEventMc ||
                      doprocessK0shortXiSameEventMc || doprocessK0shortXiMixedEventMc ||
-                     doprocessK0shortOmegaSameEventMc || doprocessK0shortOmegaMixedEventMc;
+                     doprocessK0shortOmegaSameEventMc || doprocessK0shortOmegaMixedEventMc ||
+                     doprocessLambdaXiMixedEventMcWithTagging || doprocessLambdaOmegaMixedEventMcWithTagging ||
+                     doprocessK0shortXiMixedEventMcWithTagging || doprocessK0shortOmegaMixedEventMcWithTagging;
     bool processFitVars = doprocessLambdaXiSameEventWithFitVars || doprocessLambdaXiMixedEventWithFitVars ||
                           doprocessLambdaOmegaSameEventWithFitVars || doprocessLambdaOmegaMixedEventWithFitVars ||
                           doprocessK0shortXiSameEventWithFitVars || doprocessK0shortXiMixedEventWithFitVars ||
@@ -642,19 +697,69 @@ struct FemtoPairV0Cascade {
 
     bool processLambdaXi = doprocessLambdaXiSameEvent || doprocessLambdaXiMixedEvent ||
                            doprocessLambdaXiSameEventWithFitVars || doprocessLambdaXiMixedEventWithFitVars ||
-                           doprocessLambdaXiSameEventMc || doprocessLambdaXiMixedEventMc;
+                           doprocessLambdaXiSameEventMc || doprocessLambdaXiMixedEventMc ||
+                           doprocessLambdaXiMixedEventWithTagging || doprocessLambdaXiMixedEventMcWithTagging;
     bool processLambdaOmega = doprocessLambdaOmegaSameEvent || doprocessLambdaOmegaMixedEvent ||
                               doprocessLambdaOmegaSameEventWithFitVars || doprocessLambdaOmegaMixedEventWithFitVars ||
-                              doprocessLambdaOmegaSameEventMc || doprocessLambdaOmegaMixedEventMc;
+                              doprocessLambdaOmegaSameEventMc || doprocessLambdaOmegaMixedEventMc ||
+                              doprocessLambdaOmegaMixedEventWithTagging || doprocessLambdaOmegaMixedEventMcWithTagging;
     bool processK0shortXi = doprocessK0shortXiSameEvent || doprocessK0shortXiMixedEvent ||
                             doprocessK0shortXiSameEventWithFitVars || doprocessK0shortXiMixedEventWithFitVars ||
-                            doprocessK0shortXiSameEventMc || doprocessK0shortXiMixedEventMc;
+                            doprocessK0shortXiSameEventMc || doprocessK0shortXiMixedEventMc ||
+                            doprocessK0shortXiMixedEventWithTagging || doprocessK0shortXiMixedEventMcWithTagging;
     bool processK0shortOmega = doprocessK0shortOmegaSameEvent || doprocessK0shortOmegaMixedEvent ||
                                doprocessK0shortOmegaSameEventWithFitVars || doprocessK0shortOmegaMixedEventWithFitVars ||
-                               doprocessK0shortOmegaSameEventMc || doprocessK0shortOmegaMixedEventMc;
+                               doprocessK0shortOmegaSameEventMc || doprocessK0shortOmegaMixedEventMc ||
+                               doprocessK0shortOmegaMixedEventWithTagging || doprocessK0shortOmegaMixedEventMcWithTagging;
 
     if (static_cast<int>(processLambdaXi) + static_cast<int>(processLambdaOmega) + static_cast<int>(processK0shortXi) + static_cast<int>(processK0shortOmega) > 1) {
       LOG(fatal) << "Only one of lambda-xi, lambda-omega, k0short-xi or k0short-omega processing can be enabled. Breaking...";
+    }
+
+    // Each pair type discovers its own tag bit independently (see Core/collisionTagger.h).
+    if (doprocessLambdaXiMixedEventWithTagging || doprocessLambdaXiMixedEventMcWithTagging ||
+        doprocessLambdaOmegaMixedEventWithTagging || doprocessLambdaOmegaMixedEventMcWithTagging ||
+        doprocessK0shortXiMixedEventWithTagging || doprocessK0shortXiMixedEventMcWithTagging ||
+        doprocessK0shortOmegaMixedEventWithTagging || doprocessK0shortOmegaMixedEventMcWithTagging) {
+      auto const& workflows = context.services().get<o2::framework::RunningWorkflowInfo const>();
+      auto const& ownDevice = context.services().get<o2::framework::DeviceSpec const>();
+      auto roles = collisiontagger::discoverTaggedRoles(workflows);
+      if (doprocessLambdaXiMixedEventWithTagging || doprocessLambdaXiMixedEventMcWithTagging) {
+        int bit = collisiontagger::findOwnBit(roles, ownDevice.name, confTaggingLambdaXi.Role);
+        if (bit < 0) {
+          LOG(fatal) << "A processLambdaXiMixedEventWithTagging* function is enabled, but no femto-collision-tagger device "
+                     << "(with processLambdaXi enabled) tagging this device (" << ownDevice.name << ") was found in this workflow.";
+        }
+        confTaggingLambdaXi.internalTagMask.value = static_cast<datatypes::CollisionTagType>(1) << bit;
+        LOG(info) << "Collision tagger bit for " << ownDevice.name << " (LambdaXi): " << bit;
+      }
+      if (doprocessLambdaOmegaMixedEventWithTagging || doprocessLambdaOmegaMixedEventMcWithTagging) {
+        int bit = collisiontagger::findOwnBit(roles, ownDevice.name, confTaggingLambdaOmega.Role);
+        if (bit < 0) {
+          LOG(fatal) << "A processLambdaOmegaMixedEventWithTagging* function is enabled, but no femto-collision-tagger device "
+                     << "(with processLambdaOmega enabled) tagging this device (" << ownDevice.name << ") was found in this workflow.";
+        }
+        confTaggingLambdaOmega.internalTagMask.value = static_cast<datatypes::CollisionTagType>(1) << bit;
+        LOG(info) << "Collision tagger bit for " << ownDevice.name << " (LambdaOmega): " << bit;
+      }
+      if (doprocessK0shortXiMixedEventWithTagging || doprocessK0shortXiMixedEventMcWithTagging) {
+        int bit = collisiontagger::findOwnBit(roles, ownDevice.name, confTaggingK0shortXi.Role);
+        if (bit < 0) {
+          LOG(fatal) << "A processK0shortXiMixedEventWithTagging* function is enabled, but no femto-collision-tagger device "
+                     << "(with processK0shortXi enabled) tagging this device (" << ownDevice.name << ") was found in this workflow.";
+        }
+        confTaggingK0shortXi.internalTagMask.value = static_cast<datatypes::CollisionTagType>(1) << bit;
+        LOG(info) << "Collision tagger bit for " << ownDevice.name << " (K0shortXi): " << bit;
+      }
+      if (doprocessK0shortOmegaMixedEventWithTagging || doprocessK0shortOmegaMixedEventMcWithTagging) {
+        int bit = collisiontagger::findOwnBit(roles, ownDevice.name, confTaggingK0shortOmega.Role);
+        if (bit < 0) {
+          LOG(fatal) << "A processK0shortOmegaMixedEventWithTagging* function is enabled, but no femto-collision-tagger device "
+                     << "(with processK0shortOmega enabled) tagging this device (" << ownDevice.name << ") was found in this workflow.";
+        }
+        confTaggingK0shortOmega.internalTagMask.value = static_cast<datatypes::CollisionTagType>(1) << bit;
+        LOG(info) << "Collision tagger bit for " << ownDevice.name << " (K0shortOmega): " << bit;
+      }
     }
 
     // setup columnpolicy for binning
@@ -817,6 +922,26 @@ struct FemtoPairV0Cascade {
   }
   PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaXiMixedEventWithFitVars, "Enable processing mixed event processing for lambda-xi, carrying through FitVars tables", false);
 
+  // Opt-in counterpart of processLambdaXiMixedEvent() above -- same "Partition declared and bound inside
+  // process()" idiom as femtoPairV0V0.cxx's processLambdaLambdaMixedEventWithTagging.
+  void processLambdaXiMixedEventWithTagging(FilteredFemtoCollisionsWithTags const& cols, FemtoTracks const& tracks, FemtoLambdas const& /*lambdas*/, FemtoXis const& /*xis*/)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingLambdaXi.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairLambdaXiBuilder.processMixedEvent<modes::Mode::kMe_Reco>(taggedCollisions, tracks, lambdaPartition, xiPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaXiMixedEventWithTagging, "Enable processing mixed event processing for lambda-xi, pre-filtered using the collision tagger", false);
+
+  // Same tagging filter as processLambdaXiMixedEventWithTagging above, on a collision table that also
+  // carries FColLabels, and the MC-aware processMixedEvent overload (same as processLambdaXiMixedEventMc).
+  void processLambdaXiMixedEventMcWithTagging(FilteredFemtoCollisionsWithLabelAndTags const& cols, o2::aod::FMcCols const& mcCols, FemtoTracksWithLabel const& tracks, FemtoLambdasWithLabel const& /*lambdas*/, FemtoXisWithLabel const& /*xis*/, FemtoMcParticlesWithLabel const& mcParticles, o2::aod::FMcMothers const& mcMothers, o2::aod::FMcPartMoths const& mcPartonicMothers)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithLabelAndTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingLambdaXi.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairLambdaXiBuilder.processMixedEvent<modes::Mode::kMe_Reco_Mc_FitVars>(taggedCollisions, mcCols, tracks, lambdaWithLabelPartition, xiWithLabelPartition, mcParticles, mcMothers, mcPartonicMothers, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaXiMixedEventMcWithTagging, "Enable processing mixed event processing for lambda-xi, pre-filtered using the collision tagger, with mc information", false);
+
   // lambda-omega
   void processLambdaOmegaSameEvent(FilteredFemtoCollision const& col, FemtoTracks const& tracks, FemtoLambdas const& /*lambdas*/, FemtoOmegas const& /*omegas*/)
   {
@@ -853,6 +978,26 @@ struct FemtoPairV0Cascade {
     pairLambdaOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco_FitVars>(cols, tracks, lambdaWithFitVarsPartition, omegaWithFitVarsPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
   }
   PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaOmegaMixedEventWithFitVars, "Enable processing mixed event processing for lambda-omega, carrying through FitVars tables", false);
+
+  // Opt-in counterpart of processLambdaOmegaMixedEvent() above -- same "Partition declared and bound inside
+  // process()" idiom as femtoPairV0V0.cxx's processLambdaLambdaMixedEventWithTagging.
+  void processLambdaOmegaMixedEventWithTagging(FilteredFemtoCollisionsWithTags const& cols, FemtoTracks const& tracks, FemtoLambdas const& /*lambdas*/, FemtoOmegas const& /*omegas*/)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingLambdaOmega.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairLambdaOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco>(taggedCollisions, tracks, lambdaPartition, omegaPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaOmegaMixedEventWithTagging, "Enable processing mixed event processing for lambda-omega, pre-filtered using the collision tagger", false);
+
+  // Same tagging filter as processLambdaOmegaMixedEventWithTagging above, on a collision table that also
+  // carries FColLabels, and the MC-aware processMixedEvent overload (same as processLambdaOmegaMixedEventMc).
+  void processLambdaOmegaMixedEventMcWithTagging(FilteredFemtoCollisionsWithLabelAndTags const& cols, o2::aod::FMcCols const& mcCols, FemtoTracksWithLabel const& tracks, FemtoLambdasWithLabel const& /*lambdas*/, FemtoOmegasWithLabel const& /*omegas*/, FemtoMcParticlesWithLabel const& mcParticles, o2::aod::FMcMothers const& mcMothers, o2::aod::FMcPartMoths const& mcPartonicMothers)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithLabelAndTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingLambdaOmega.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairLambdaOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco_Mc_FitVars>(taggedCollisions, mcCols, tracks, lambdaWithLabelPartition, omegaWithLabelPartition, mcParticles, mcMothers, mcPartonicMothers, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processLambdaOmegaMixedEventMcWithTagging, "Enable processing mixed event processing for lambda-omega, pre-filtered using the collision tagger, with mc information", false);
 
   // k0short-xi
   void processK0shortXiSameEvent(FilteredFemtoCollision const& col, FemtoTracks const& tracks, FemtoK0shorts const& /*k0shorts*/, FemtoXis const& /*xis*/)
@@ -891,6 +1036,26 @@ struct FemtoPairV0Cascade {
   }
   PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortXiMixedEventWithFitVars, "Enable processing mixed event processing for k0short-xi, carrying through FitVars tables", false);
 
+  // Opt-in counterpart of processK0shortXiMixedEvent() above -- same "Partition declared and bound inside
+  // process()" idiom as femtoPairV0V0.cxx's processLambdaLambdaMixedEventWithTagging.
+  void processK0shortXiMixedEventWithTagging(FilteredFemtoCollisionsWithTags const& cols, FemtoTracks const& tracks, FemtoK0shorts const& /*k0shorts*/, FemtoXis const& /*xis*/)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingK0shortXi.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairK0shortXiBuilder.processMixedEvent<modes::Mode::kMe_Reco>(taggedCollisions, tracks, k0shortPartition, xiPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortXiMixedEventWithTagging, "Enable processing mixed event processing for k0short-xi, pre-filtered using the collision tagger", false);
+
+  // Same tagging filter as processK0shortXiMixedEventWithTagging above, on a collision table that also
+  // carries FColLabels, and the MC-aware processMixedEvent overload (same as processK0shortXiMixedEventMc).
+  void processK0shortXiMixedEventMcWithTagging(FilteredFemtoCollisionsWithLabelAndTags const& cols, o2::aod::FMcCols const& mcCols, FemtoTracksWithLabel const& tracks, FemtoK0shortsWithLabel const& /*k0shorts*/, FemtoXisWithLabel const& /*xis*/, FemtoMcParticlesWithLabel const& mcParticles, o2::aod::FMcMothers const& mcMothers, o2::aod::FMcPartMoths const& mcPartonicMothers)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithLabelAndTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingK0shortXi.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairK0shortXiBuilder.processMixedEvent<modes::Mode::kMe_Reco_Mc_FitVars>(taggedCollisions, mcCols, tracks, k0shortWithLabelPartition, xiWithLabelPartition, mcParticles, mcMothers, mcPartonicMothers, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortXiMixedEventMcWithTagging, "Enable processing mixed event processing for k0short-xi, pre-filtered using the collision tagger, with mc information", false);
+
   // k0short-omega
   void processK0shortOmegaSameEvent(FilteredFemtoCollision const& col, FemtoTracks const& tracks, FemtoK0shorts const& /*k0shorts*/, FemtoOmegas const& /*omegas*/)
   {
@@ -927,6 +1092,26 @@ struct FemtoPairV0Cascade {
     pairK0shortOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco_FitVars>(cols, tracks, k0shortWithFitVarsPartition, omegaWithFitVarsPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
   }
   PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortOmegaMixedEventWithFitVars, "Enable processing mixed event processing for k0short-omega, carrying through FitVars tables", false);
+
+  // Opt-in counterpart of processK0shortOmegaMixedEvent() above -- same "Partition declared and bound inside
+  // process()" idiom as femtoPairV0V0.cxx's processLambdaLambdaMixedEventWithTagging.
+  void processK0shortOmegaMixedEventWithTagging(FilteredFemtoCollisionsWithTags const& cols, FemtoTracks const& tracks, FemtoK0shorts const& /*k0shorts*/, FemtoOmegas const& /*omegas*/)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingK0shortOmega.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairK0shortOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco>(taggedCollisions, tracks, k0shortPartition, omegaPartition, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortOmegaMixedEventWithTagging, "Enable processing mixed event processing for k0short-omega, pre-filtered using the collision tagger", false);
+
+  // Same tagging filter as processK0shortOmegaMixedEventWithTagging above, on a collision table that also
+  // carries FColLabels, and the MC-aware processMixedEvent overload (same as processK0shortOmegaMixedEventMc).
+  void processK0shortOmegaMixedEventMcWithTagging(FilteredFemtoCollisionsWithLabelAndTags const& cols, o2::aod::FMcCols const& mcCols, FemtoTracksWithLabel const& tracks, FemtoK0shortsWithLabel const& /*k0shorts*/, FemtoOmegasWithLabel const& /*omegas*/, FemtoMcParticlesWithLabel const& mcParticles, o2::aod::FMcMothers const& mcMothers, o2::aod::FMcPartMoths const& mcPartonicMothers)
+  {
+    o2::framework::Partition<FilteredFemtoCollisionsWithLabelAndTags> taggedCollisions = ncheckbit(o2::aod::femtocollisions::collisionTag, confTaggingK0shortOmega.internalTagMask);
+    taggedCollisions.bindTable(cols);
+    pairK0shortOmegaBuilder.processMixedEvent<modes::Mode::kMe_Reco_Mc_FitVars>(taggedCollisions, mcCols, tracks, k0shortWithLabelPartition, omegaWithLabelPartition, mcParticles, mcMothers, mcPartonicMothers, cache, mixBinsVtxMult, mixBinsVtxCent, mixBinsVtxMultCent);
+  }
+  PROCESS_SWITCH(FemtoPairV0Cascade, processK0shortOmegaMixedEventMcWithTagging, "Enable processing mixed event processing for k0short-omega, pre-filtered using the collision tagger, with mc information", false);
 };
 
 o2::framework::WorkflowSpec defineDataProcessing(o2::framework::ConfigContext const& context)
